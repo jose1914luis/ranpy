@@ -22,12 +22,13 @@ class StockDataDownloader:
         """
         self.data_dir = data_dir
         self.cache_days = cache_days
-        self.price_data_file = os.path.join(data_dir, "price_data.pkl")
+        self.prices_dir = os.path.join(data_dir, "prices")
         self.fundamental_data_file = os.path.join(data_dir, "fundamental_data.pkl")
         self.metadata_file = os.path.join(data_dir, "metadata.pkl")
 
-        # Create data directory if it doesn't exist
+        # Create data directories if they don't exist
         os.makedirs(data_dir, exist_ok=True)
+        os.makedirs(self.prices_dir, exist_ok=True)
 
     def _is_cache_valid(self) -> bool:
         """Check if cached data exists and is not expired"""
@@ -46,13 +47,18 @@ class StockDataDownloader:
         return age.days < self.cache_days
 
     def _save_data(self, price_data: Dict, fundamental_data: Dict):
-        """Save data to cache files"""
-        with open(self.price_data_file, 'wb') as f:
-            pickle.dump(price_data, f)
+        """Save data to cache files using parquet for price data"""
+        # Save price data as individual parquet files
+        for ticker, df in price_data.items():
+            if df is not None and not df.empty:
+                parquet_path = os.path.join(self.prices_dir, f"{ticker}.parquet")
+                df.to_parquet(parquet_path)
 
+        # Save fundamental data as pickle
         with open(self.fundamental_data_file, 'wb') as f:
             pickle.dump(fundamental_data, f)
 
+        # Save metadata
         metadata = {
             'download_date': datetime.now(),
             'num_stocks': len(price_data)
@@ -62,11 +68,23 @@ class StockDataDownloader:
 
     def _load_cached_data(self) -> Tuple[Dict, Dict]:
         """Load data from cache files"""
-        with open(self.price_data_file, 'rb') as f:
-            price_data = pickle.load(f)
+        # Load price data from parquet files
+        price_data = {}
+        if os.path.exists(self.prices_dir):
+            for filename in os.listdir(self.prices_dir):
+                if filename.endswith('.parquet'):
+                    ticker = filename.replace('.parquet', '')
+                    parquet_path = os.path.join(self.prices_dir, filename)
+                    try:
+                        price_data[ticker] = pd.read_parquet(parquet_path)
+                    except Exception as e:
+                        print(f"Warning: Could not load {ticker} from cache: {e}")
 
-        with open(self.fundamental_data_file, 'rb') as f:
-            fundamental_data = pickle.load(f)
+        # Load fundamental data from pickle
+        fundamental_data = {}
+        if os.path.exists(self.fundamental_data_file):
+            with open(self.fundamental_data_file, 'rb') as f:
+                fundamental_data = pickle.load(f)
 
         return price_data, fundamental_data
 
@@ -130,8 +148,42 @@ class StockDataDownloader:
                 # Download missing tickers if any
                 if missing_tickers:
                     print(f"Downloading {len(missing_tickers)} missing stock(s): {', '.join(missing_tickers)}")
+
+                    # Batch download price data for missing tickers
+                    if len(missing_tickers) > 1:
+                        print("  Batch downloading price data...")
+                        try:
+                            batch_data = yf.download(missing_tickers, period=period, group_by='ticker', progress=False)
+                            for ticker in missing_tickers:
+                                try:
+                                    if len(missing_tickers) > 1:
+                                        ticker_data = batch_data[ticker]
+                                    else:
+                                        ticker_data = batch_data
+
+                                    if not ticker_data.empty:
+                                        price_data[ticker] = ticker_data
+                                except:
+                                    pass
+                        except Exception as e:
+                            print(f"  Batch download failed: {e}, falling back to individual downloads")
+                            for ticker in missing_tickers:
+                                self._download_single_stock(ticker, period, price_data, fundamental_data)
+                    else:
+                        self._download_single_stock(missing_tickers[0], period, price_data, fundamental_data)
+
+                    # Download fundamental data for missing tickers
+                    print("  Downloading fundamental data...")
                     for ticker in missing_tickers:
-                        self._download_single_stock(ticker, period, price_data, fundamental_data)
+                        if ticker not in fundamental_data:
+                            try:
+                                stock = yf.Ticker(ticker)
+                                info = stock.info
+                                if info:
+                                    fundamental_data[ticker] = info
+                                    print(f"    {ticker}: OK")
+                            except Exception as e:
+                                print(f"    {ticker}: ERROR - {str(e)}")
 
                     # Update cache with new data
                     cached_price.update(price_data)
@@ -148,31 +200,56 @@ class StockDataDownloader:
         price_data = {}
         fundamental_data = {}
 
+        # Batch download all price data first (REQUIREMENT 1)
+        print("Batch downloading price data...")
+        try:
+            batch_data = yf.download(tickers, period=period, group_by='ticker', progress=False)
+
+            # Extract price data for each ticker
+            for ticker in tickers:
+                try:
+                    if len(tickers) > 1:
+                        # Multi-ticker download
+                        ticker_data = batch_data[ticker]
+                    else:
+                        # Single ticker download
+                        ticker_data = batch_data
+
+                    if not ticker_data.empty:
+                        price_data[ticker] = ticker_data
+                        print(f"  {ticker}: Price OK")
+                    else:
+                        print(f"  {ticker}: Price EMPTY")
+                except Exception as e:
+                    print(f"  {ticker}: Price ERROR - {str(e)}")
+
+        except Exception as e:
+            print(f"Batch download failed: {e}")
+            print("Falling back to individual downloads...")
+            for ticker in tickers:
+                try:
+                    stock = yf.Ticker(ticker)
+                    hist = stock.history(period=period)
+                    if not hist.empty:
+                        price_data[ticker] = hist
+                        print(f"  {ticker}: Price OK")
+                except Exception as e:
+                    print(f"  {ticker}: Price ERROR - {str(e)}")
+
+        # Download fundamental data for each ticker (REQUIREMENT 1)
+        print("Downloading fundamental data...")
         for i, ticker in enumerate(tickers, 1):
             try:
-                print(f"[{i}/{len(tickers)}] Downloading {ticker}...", end=' ')
-
-                # Download stock object
+                print(f"[{i}/{len(tickers)}] {ticker}...", end=' ')
                 stock = yf.Ticker(ticker)
-
-                # Get historical price data
-                hist = stock.history(period=period)
-                if not hist.empty:
-                    price_data[ticker] = hist
-                    print("Price: OK", end=' ')
-                else:
-                    print("Price: EMPTY", end=' ')
-
-                # Get fundamental data
                 info = stock.info
                 if info:
                     fundamental_data[ticker] = info
                     print("Info: OK")
                 else:
                     print("Info: EMPTY")
-
             except Exception as e:
-                print(f"ERROR: {str(e)}")
+                print(f"Info ERROR: {str(e)}")
                 continue
 
         # Save to cache

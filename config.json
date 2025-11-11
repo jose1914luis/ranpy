@@ -1,0 +1,34 @@
+{
+  "benchmarks": {
+    "pe_ratio": {
+      "good": 25,
+      "average": 40,
+      "poor": 60
+    },
+    "peg_ratio": {
+      "good": 1.5,
+      "average": 2.0,
+      "poor": 3.0
+    },
+    "profit_margin": {
+      "good": 0.20,
+      "average": 0.10,
+      "poor": 0.05
+    },
+    "roe": {
+      "good": 0.15,
+      "average": 0.10,
+      "poor": 0.05
+    },
+    "debt_to_equity": {
+      "good": 50,
+      "average": 100,
+      "poor": 200
+    },
+    "current_ratio": {
+      "good": 2.0,
+      "average": 1.5,
+      "poor": 1.0
+    }
+  }
+}

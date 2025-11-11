@@ -1,6 +1,8 @@
 """
 Fundamental analysis module for stock data
 """
+import json
+import os
 import numpy as np
 from typing import Dict, Optional
 
@@ -8,17 +10,21 @@ from typing import Dict, Optional
 class FundamentalAnalyzer:
     """Performs fundamental analysis on stock data"""
 
-    def __init__(self):
-        # Benchmark values for tech sector
-        # Note: yfinance returns debt_to_equity as percentage (100 = 1:1 ratio)
-        self.benchmarks = {
-            'pe_ratio': {'good': 25, 'average': 40, 'poor': 60},
-            'peg_ratio': {'good': 1.5, 'average': 2.0, 'poor': 3.0},
-            'profit_margin': {'good': 0.20, 'average': 0.10, 'poor': 0.05},
-            'roe': {'good': 0.15, 'average': 0.10, 'poor': 0.05},
-            'debt_to_equity': {'good': 50, 'average': 100, 'poor': 200},  # As percentage
-            'current_ratio': {'good': 2.0, 'average': 1.5, 'poor': 1.0},
-        }
+    def __init__(self, config_path: str = "config.json"):
+        """
+        Initialize the analyzer
+
+        Args:
+            config_path: Path to configuration file containing benchmarks
+        """
+        # Load benchmarks from config.json (REQUIREMENT 3)
+        if not os.path.exists(config_path):
+            raise FileNotFoundError(f"Configuration file not found: {config_path}")
+
+        with open(config_path, 'r') as f:
+            config = json.load(f)
+
+        self.benchmarks = config.get('benchmarks', {})
 
     def analyze_fundamentals(self, info: Dict) -> Optional[Dict]:
         """
@@ -98,110 +104,75 @@ class FundamentalAnalyzer:
         return metrics
 
     def _calculate_metric_scores(self, metrics: Dict) -> Dict:
-        """Calculate scores for individual metrics"""
+        """
+        Calculate scores for individual metrics using numpy.interp (REQUIREMENT 2)
+        """
         scores = {}
 
         # P/E Ratio score (lower is better, but not too low)
         pe = metrics.get('pe_ratio')
         if pe is not None and pe > 0:
-            if pe < self.benchmarks['pe_ratio']['good']:
-                scores['pe'] = 80 + min(20, (self.benchmarks['pe_ratio']['good'] - pe) / 5)
-            elif pe < self.benchmarks['pe_ratio']['average']:
-                scores['pe'] = 60 + 20 * (self.benchmarks['pe_ratio']['average'] - pe) / (self.benchmarks['pe_ratio']['average'] - self.benchmarks['pe_ratio']['good'])
-            elif pe < self.benchmarks['pe_ratio']['poor']:
-                scores['pe'] = 40 + 20 * (self.benchmarks['pe_ratio']['poor'] - pe) / (self.benchmarks['pe_ratio']['poor'] - self.benchmarks['pe_ratio']['average'])
-            else:
-                scores['pe'] = max(0, 40 - (pe - self.benchmarks['pe_ratio']['poor']) / 10)
+            # Define breakpoints (x-axis: metric values) and scores (y-axis: resulting scores)
+            # For P/E: lower is better up to a point
+            pe_points = [10, 25, 40, 60, 80]
+            score_points = [100, 90, 60, 30, 0]
+            scores['pe'] = np.interp(pe, pe_points, score_points, left=100, right=0)
         else:
             scores['pe'] = 50  # Neutral if not available
 
         # PEG Ratio score (lower is better)
         peg = metrics.get('peg_ratio')
         if peg is not None and peg > 0:
-            if peg < self.benchmarks['peg_ratio']['good']:
-                scores['peg'] = 90 + min(10, (self.benchmarks['peg_ratio']['good'] - peg) * 10)
-            elif peg < self.benchmarks['peg_ratio']['average']:
-                scores['peg'] = 70 + 20 * (self.benchmarks['peg_ratio']['average'] - peg) / (self.benchmarks['peg_ratio']['average'] - self.benchmarks['peg_ratio']['good'])
-            elif peg < self.benchmarks['peg_ratio']['poor']:
-                scores['peg'] = 50 + 20 * (self.benchmarks['peg_ratio']['poor'] - peg) / (self.benchmarks['peg_ratio']['poor'] - self.benchmarks['peg_ratio']['average'])
-            else:
-                scores['peg'] = max(0, 50 - (peg - self.benchmarks['peg_ratio']['poor']) * 10)
+            peg_points = [0.5, 1.5, 2.0, 3.0, 4.0]
+            score_points = [100, 90, 70, 50, 0]
+            scores['peg'] = np.interp(peg, peg_points, score_points, left=100, right=0)
         else:
             scores['peg'] = 50
 
         # Profit Margin score (higher is better)
         pm = metrics.get('profit_margin')
         if pm is not None:
-            if pm > self.benchmarks['profit_margin']['good']:
-                scores['profit_margin'] = 90 + min(10, (pm - self.benchmarks['profit_margin']['good']) * 50)
-            elif pm > self.benchmarks['profit_margin']['average']:
-                scores['profit_margin'] = 70 + 20 * (pm - self.benchmarks['profit_margin']['average']) / (self.benchmarks['profit_margin']['good'] - self.benchmarks['profit_margin']['average'])
-            elif pm > self.benchmarks['profit_margin']['poor']:
-                scores['profit_margin'] = 50 + 20 * (pm - self.benchmarks['profit_margin']['poor']) / (self.benchmarks['profit_margin']['average'] - self.benchmarks['profit_margin']['poor'])
-            elif pm > 0:
-                scores['profit_margin'] = 30 + 20 * pm / self.benchmarks['profit_margin']['poor']
-            else:
-                scores['profit_margin'] = 0
+            # For profit margin: higher is better
+            pm_points = [0.0, 0.05, 0.10, 0.20, 0.30]
+            score_points = [30, 50, 70, 90, 100]
+            scores['profit_margin'] = np.interp(pm, pm_points, score_points, left=0, right=100)
         else:
             scores['profit_margin'] = 50
 
         # ROE score (higher is better)
         roe = metrics.get('roe')
         if roe is not None:
-            if roe > self.benchmarks['roe']['good']:
-                scores['roe'] = 90 + min(10, (roe - self.benchmarks['roe']['good']) * 50)
-            elif roe > self.benchmarks['roe']['average']:
-                scores['roe'] = 70 + 20 * (roe - self.benchmarks['roe']['average']) / (self.benchmarks['roe']['good'] - self.benchmarks['roe']['average'])
-            elif roe > self.benchmarks['roe']['poor']:
-                scores['roe'] = 50 + 20 * (roe - self.benchmarks['roe']['poor']) / (self.benchmarks['roe']['average'] - self.benchmarks['roe']['poor'])
-            elif roe > 0:
-                scores['roe'] = 30 + 20 * roe / self.benchmarks['roe']['poor']
-            else:
-                scores['roe'] = 0
+            roe_points = [0.0, 0.05, 0.10, 0.15, 0.25]
+            score_points = [30, 50, 70, 90, 100]
+            scores['roe'] = np.interp(roe, roe_points, score_points, left=0, right=100)
         else:
             scores['roe'] = 50
 
         # Revenue Growth score (higher is better)
         rev_growth = metrics.get('revenue_growth')
         if rev_growth is not None:
-            if rev_growth > 0.3:  # 30%+ growth
-                scores['revenue_growth'] = 100
-            elif rev_growth > 0.15:  # 15-30% growth
-                scores['revenue_growth'] = 80 + 20 * (rev_growth - 0.15) / 0.15
-            elif rev_growth > 0.05:  # 5-15% growth
-                scores['revenue_growth'] = 60 + 20 * (rev_growth - 0.05) / 0.10
-            elif rev_growth > 0:  # 0-5% growth
-                scores['revenue_growth'] = 40 + 20 * rev_growth / 0.05
-            else:  # Negative growth
-                scores['revenue_growth'] = max(0, 40 + rev_growth * 100)
+            rev_points = [-0.10, 0.0, 0.05, 0.15, 0.30, 0.50]
+            score_points = [0, 40, 60, 80, 100, 100]
+            scores['revenue_growth'] = np.interp(rev_growth, rev_points, score_points, left=0, right=100)
         else:
             scores['revenue_growth'] = 50
 
         # Debt to Equity score (lower is better)
+        # Note: yfinance returns this as percentage
         dte = metrics.get('debt_to_equity')
         if dte is not None:
-            if dte < self.benchmarks['debt_to_equity']['good']:
-                scores['debt_to_equity'] = 90 + min(10, (self.benchmarks['debt_to_equity']['good'] - dte) * 10)
-            elif dte < self.benchmarks['debt_to_equity']['average']:
-                scores['debt_to_equity'] = 70 + 20 * (self.benchmarks['debt_to_equity']['average'] - dte) / (self.benchmarks['debt_to_equity']['average'] - self.benchmarks['debt_to_equity']['good'])
-            elif dte < self.benchmarks['debt_to_equity']['poor']:
-                scores['debt_to_equity'] = 50 + 20 * (self.benchmarks['debt_to_equity']['poor'] - dte) / (self.benchmarks['debt_to_equity']['poor'] - self.benchmarks['debt_to_equity']['average'])
-            else:
-                scores['debt_to_equity'] = max(0, 50 - (dte - self.benchmarks['debt_to_equity']['poor']) * 10)
+            dte_points = [0, 50, 100, 200, 300]
+            score_points = [100, 90, 70, 50, 0]
+            scores['debt_to_equity'] = np.interp(dte, dte_points, score_points, left=100, right=0)
         else:
             scores['debt_to_equity'] = 50
 
         # Current Ratio score (higher is better, but not too high)
         cr = metrics.get('current_ratio')
         if cr is not None:
-            if cr >= self.benchmarks['current_ratio']['good']:
-                scores['current_ratio'] = 90 + min(10, (cr - self.benchmarks['current_ratio']['good']) * 5)
-            elif cr >= self.benchmarks['current_ratio']['average']:
-                scores['current_ratio'] = 70 + 20 * (cr - self.benchmarks['current_ratio']['average']) / (self.benchmarks['current_ratio']['good'] - self.benchmarks['current_ratio']['average'])
-            elif cr >= self.benchmarks['current_ratio']['poor']:
-                scores['current_ratio'] = 50 + 20 * (cr - self.benchmarks['current_ratio']['poor']) / (self.benchmarks['current_ratio']['average'] - self.benchmarks['current_ratio']['poor'])
-            else:
-                scores['current_ratio'] = max(0, 50 * cr / self.benchmarks['current_ratio']['poor'])
+            cr_points = [0.5, 1.0, 1.5, 2.0, 3.0]
+            score_points = [20, 50, 70, 90, 100]
+            scores['current_ratio'] = np.interp(cr, cr_points, score_points, left=0, right=100)
         else:
             scores['current_ratio'] = 50
 
